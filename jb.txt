@@ -1,0 +1,1519 @@
+-- Car Customizer UI (Seçimde anında 1 kere takar, None atlanır, 0.20s aralık, tekilleştirilmiş liste, seçimler korunur)
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local rp = ReplicatedStorage
+
+local GARAGE_UI_OPEN_ON_EQUIP = false
+local STEP_DELAY = 0.20
+local AUTO_APPLY_ON_SELECT = true
+
+local function getGuiParent()
+	local target = playerGui
+	pcall(function()
+		if type(gethui) == "function" then
+			local h = gethui()
+			if h then target = h end
+		elseif CoreGui then
+			local test = Instance.new("ScreenGui")
+			test.Parent = CoreGui
+			test:Destroy()
+			target = CoreGui
+		end
+	end)
+	return target
+end
+
+local guiParent = getGuiParent()
+
+pcall(function()
+	local old1 = guiParent:FindFirstChild("CarCustomizerUI")
+	if old1 then old1:Destroy() end
+	local old2 = playerGui:FindFirstChild("CarCustomizerUI")
+	if old2 then old2:Destroy() end
+end)
+
+local function safeKeyCode(name)
+	if type(name) ~= "string" then return nil end
+	local ok, result = pcall(function() return Enum.KeyCode[name] end)
+	if ok and typeof(result) == "EnumItem" then return result end
+	return nil
+end
+
+local function trim(s)
+	if type(s) ~= "string" then return "" end
+	return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function isSkippableValue(val)
+	if val == nil then return true end
+	if type(val) == "string" then
+		local t = trim(val)
+		if t == "" or string.lower(t) == "none" then
+			return true
+		end
+	end
+	return false
+end
+
+local function deepCopy(tbl)
+	if type(tbl) ~= "table" then return tbl end
+	local out = {}
+	for k, v in pairs(tbl) do
+		out[k] = deepCopy(v)
+	end
+	return out
+end
+
+local function bindClick(btn, fn)
+	local lastTick = 0
+	return btn.MouseButton1Click:Connect(function()
+		local now = os.clock()
+		if now - lastTick < STEP_DELAY then return end
+		lastTick = now
+		fn()
+	end)
+end
+
+local HYPER_COLORS = {
+	"Blue", "Pink", "Diamond", "Purple", "Red", "Orange", "Green", "Yellow",
+}
+
+local HyperChromes = { "HyperShift" }
+do
+	local seenHC = { HyperShift = true }
+	for _, col in ipairs(HYPER_COLORS) do
+		for lvl = 5, 1, -1 do
+			local name = "Hyper" .. col .. "Lvl" .. lvl
+			if not seenHC[name] then
+				seenHC[name] = true
+				table.insert(HyperChromes, name)
+			end
+		end
+	end
+end
+
+local BodyColors = {
+	"Vantablack", "Gold", "Radiant Ice", "Fall Chrome", "Radiant Orange",
+	"Darkest Purple", "Radiant Green", "Radiant Pink", "Radiant Polar Blue", "Radiant Purple",
+	"Radiant Red", "Radiant Sun", "Radiant Yellow", "Radiant White", "Pinstripe",
+	"Lux", "Money", "Deep Purple", "Hot Orange", "Sakura Pink",
+	"Super Lime", "Darkest Blue", "Darkest Brown", "Darkest Green", "Darkest Marine",
+	"Darkest Red", "Hottest Pink", "Maroon", "Military Green", "Navy Blue",
+	"Real Green", "Sand", "Mud", "Pastel Blue", "Pastel Brown",
+	"Pastel Gray", "Pastel Green", "Pastel Orange", "Pastel Pink", "Pastel Violet",
+	"Pastel Yellow", "Black", "Blue", "Cyan", "Forest Green",
+	"Green", "Grey", "Matte", "Orange", "Pink",
+	"Purple", "Red", "White", "Yellow", "VIP Chrome",
+}
+
+local function mergeOptions(first, ...)
+	local out = { "None" }
+	local seen = { None = true }
+	for _, list in ipairs({ first, ... }) do
+		for _, item in ipairs(list) do
+			if not seen[item] then
+				seen[item] = true
+				table.insert(out, item)
+			end
+		end
+	end
+	return out
+end
+
+local AllColors = mergeOptions(HyperChromes, BodyColors)
+
+local Textures = mergeOptions({
+	"Checker", "Drip", "Snowstorm", "Winter Camo", "GalacticCarbon",
+	"Earthquake", "Fire", "BlackIce", "BluePixel",
+	"Old Town Road", "Armor", "Manga", "OrangePixel", "Tiger", "Pixel",
+	"Berlin Graffiti", "Circuits", "Crimson Racer", "Earth", "Hotdog",
+	"Lightning", "White Marble", "Aquatic", "Camo Radar", "Digital Confetti",
+	"Field", "Flaming", "Glowing Yellow", "Money", "Wavy",
+	"Bacon", "Bandana", "Gulf", "Lava", "Ogre 2017",
+	"Superstar", "Wooden Toy", "Slipstream", "Carbon Fire", "Aurora",
+	"Comic Convict", "Retrowave", "Road Hazard", "Star Spangled", "Touchdown",
+	"Alpine Racer", "Blue Pixel Racer", "Snake Skin", "Buccaneer", "Vibrant Hologram",
+	"RobloxStud", "Chilling", "Digital RGB", "Caveman", "Deep Purple Flame",
+	"Camo Shark", "Dragon Scales", "Electronic", "Ladybug", "Peach",
+	"Road Warrior", "Desert Camo", "Camo", "Classic Var 1", "Classic Var 3",
+	"Nuclear Waste", "Speed", "Watermelon", "WireFrame", "Candy Cane",
+	"Diamond", "Donut", "Galaxy", "Scorch", "Zebra",
+	"Volcano", "Lines", "Volt", "Patchy Jeans", "LeEclair",
+	"Ball", "Frit", "Galaxy Wave", "Ice", "Swirl",
+	"Two Sided", "Prehistoric", "Taxi", "Frost", "Paint",
+	"Racer", "Classic Var 2", "Cow", "Rainbow", "Police",
+	"Creator", "Nascar Hauler", "Swat Graffiti", "Cracky4", "Snowdrift",
+})
+
+local Spoilers = mergeOptions({
+	"Thrusters", "2Billion", "SnowShovel",
+	"BicycleRack", "CashSpitter",
+	"Snow Cannon", "Volt Wing", "5 Star", "Clickbait", "Eight Leg",
+	"Glider", "Tiki Torch", "Velocity", "Brickset", "Colors Of Italy",
+	"Windmill", "Dual Rockets", "EnduranceWing", "After Burner", "Blue Chute",
+	"Death Ray", "Flamethrower", "Guitar Riff", "Jetpack", "Mecha Arm",
+	"Surfboard Rack", "Water Gun", "Dual Flags", "Shell Speaker", "Cannonfire",
+	"Bull", "JDM", "Japanese Lantern", "Orange Chute", "Spare",
+	"UFO", "Arcade Racer", "Bamboo Shooters", "Bloxxer Launcher", "Death Trap",
+	"Glider Shop", "OG Rocket Thrusters", "Robo Wing", "SawBlade", "Star Wing",
+	"Triple Fin", "Tuner", "Waving Flag", "Hazards", "3 Billion",
+	"5B Flags", "6 Billion", "DoYouLift", "Leaning Wing Of Pisa", "Live Glider",
+	"Overdrive", "Skull", "Snow Log", "Trade Sail", "Turning Key",
+	"Kraken Attack", "Cyberpunk", "Stacked Cyberwing", "Ghost Catcher", "Stinger Scythe",
+	"Holo", "Stoplight", "Gap Cam", "Ankylosaurus", "Aerial Support",
+	"GTR", "Jailbreak Hills", "Laser Wire", "Native", "RC Antenna",
+	"Racer", "Scythes", "Ski Wing", "T Rex Bone", "Tank Wing",
+	"Torero", "Torii Gate", "Travel Case", "Trophy Wings", "Vintage Wings",
+	"Rally Spotlight", "Voxel", "Snake Guard", "Yarg Cap", "Roblox R",
+	"Reaper", "King Reaper", "Skyline", "Turbocharged", "Dragon Breath",
+	"King", "Spares", "Classic Jet", "Superattack", "Cassette",
+	"Skater Wing", "Flame Spitter", "Nitro Tank", "Tesla", "Trouble Wing",
+	"Brick Kar-1", "Time Attack", "Boneclaw", "Carbonara", "8 billion",
+	"Police That Way", "XRK Aero", "BatWings", "Campout", "Catch Me",
+	"Harpoon", "Meteor Magnet", "Terminator", "Bleeding Edge", "Tuneup",
+	"X-Treme Aero", "Streetfighter", "Vice", "Wingo", "Park Bench",
+	"Mark 5", "Dragster", "Shogun", "TailFin", "Rally Lights",
+	"Voltline", "Boomerang", "Racing Wing", "Tall Arch", "Tsutek",
+	"Dual Wingbeat", "Arch", "Tiny Wing", "3 Lives", "Box O Cash",
+	"Eternal Flame", "Rocket", "Parrot", "Birdtail", "Ptero Aero",
+	"Classic", "Block Wing", "Guest 417",
+})
+
+local Rims = mergeOptions({
+	"Blade", "Void", "LaserCannon", "RTX", "Spinner", "Snow Face",
+	"Icicle", "Ionize", "Snowflake", "Blue Portal", "Retrowave",
+	"Inf1n1ty", "Blue Eyes", "Brickset", "Center Lock", "Hypno",
+	"IronRock", "Planetary", "Radar", "Diamond Engrave", "Rubber Ducky",
+	"Sakura", "Stance", "Track Toy", "Wagon Wheel", "Daytona",
+	"Euro Clover Leaf", "Fore", "Frostburn", "Red Eyes", "Sparkler",
+	"Spider Leg", "Pixeltary", "Bull", "Doubloon", "Soccer",
+	"Star Badge", "Lapine", "Baller", "Biohazard", "Distorted",
+	"Energized", "Marshmallow", "Nemesis", "Tumble Weed", "UK Heritage",
+	"Jungle Palm", "Storm", "Beadlock", "Compass", "Dino",
+	"Handcuff", "SawBlade", "Ship Wheel", "Shutter Shade", "Sled Void",
+	"Spixel", "Neo-Runner", "Quicksilver", "4 Billion", "Beachball",
+	"Bonded", "EXP 1", "Live 2020", "Piggy", "Roll-X",
+	"Spyglass", "Unknown Signal", "Kraken", "Hatch Voids", "Speed Coil",
+	"Truss", "Scythes", "TRX-3", "Burning Meteor", "Forged",
+	"Amber", "Belgian Waffle", "BoominSpeaker", "Cassette", "Gun Fire",
+	"Heli Prop", "Peppermint", "Propeller", "Quarter Dollar", "Radioactive",
+	"Rally", "Reactor", "Retro Racer", "Road Warrior", "Scope",
+	"Teddy Bear", "Tesseract", "Trion", "VolleyBall", "Ice Crystal",
+	"8-Bit", "DPad", "Python", "Brig Bone", "P-100I",
+	"Bad Omen", "Theory", "Underground", "Marrow", "Dragon Chaser",
+	"SRT", "RFX", "Spawn", "Monstervoid", "Cobweb",
+	"Abstracts", "Evil Eye", "Mystic", "Revolver", "Grande Punto",
+	"Animated Obby", "Beating Heart", "Roulette", "Vault Door", "Subcarbon",
+	"Police Chase", "Electrostatic", "Hold E", "ArmorPunk",
+	"Delivery", "Fatal", "Unified", "Slashers", "VFX",
+	"Bloxy", "Space-R", "Hex-Bond", "Corp CR1", "Aeroblob",
+	"Vecchio", "147", "Settima", "RX-1", "Treasure Island",
+	"7 billion", "Billion", "Cyclone", "Landmine", "Money",
+	"Spike", "Bamboo", "Wildflower", "Flower", "Arachnid",
+	"Halo", "Jet", "Turbine", "Star", "Live 2024",
+	"MCL36", "Live 2026", "Blox", "Domino Crown", "Jewel Heist",
+	"Zero-G",
+})
+
+local TireStickers = mergeOptions({
+	"Blue50", "Japanese", "Red50",
+	"JailbreakArmy", "BlueS3",
+	"NASCAR75th", "RedS3", "3Billion",
+	"80s Style", "Kanagawa", "Arch9000 Glow", "Buoy", "Champion",
+	"Flags Of Europe", "Tokyo", "Skull And Sails", "Thing", "FreeStyle",
+	"Lightning", "Construction", "Speed", "USA", "SFOTH",
+	"Badonuts", "Tracer", "Radar", "Leap Year", "Jungle Mosaic",
+	"Crash Nation", "Criminal", "DatBrian", "DenisDaily", "HelloItsVG",
+	"JBMS", "Jailbreak", "KraoESP", "KreekCraft", "Line",
+	"MyUsernamesThis", "NoobFreak", "Phindr", "Police", "Thin",
+	"Parisian", "HungrySnake", "Jade Glow", "Insert Coin", "Flat Black",
+	"laughability", "Nascar", "MCL36",
+})
+
+local TireStyles = mergeOptions({
+	"Classic", "ClassicThick", "ClassicSport", "Monster", "Treaded", "TreadedSport",
+	"TreadedThick", "MagmaticGlow", "Offroad", "DirtyTrail", "Brickset", "RadialRed",
+	"RadialYellow", "Safari", "Studded", "Cheeseburger", "Circuit", "Snowchain",
+	"Spiked", "Donut", "America", "Glacier", "ROK", "R2008", "Voltline",
+	"Snow Trail", "Dino Egg", "Rollerblade",
+	"Trail Trek", "Jungle Ruins", "ClosedCircuit", "R-Tracer", "Vertebrate",
+	"Tokyo",
+})
+
+local Drifts = mergeOptions({
+	"Blue Fire", "Gradient Pixel", "Ice Spike", "Aurora", "Spark",
+	"Ocean Water", "Jungle Vine", "Neo-Static", "Brickset", "Dark Matter",
+	"Bloxxer", "Nemesis", "Nitro Spark", "OG Fuel", "Extinction Event",
+	"Shooting Star", "PixelCoin", "Lightning", "Flamethrower", "Synth",
+	"SubSpace", "Rainboom", "Cosmic", "Magic Purple", "Pixel",
+	"Bubble Wand", "Cartoon", "Melons", "Performance", "Bananas",
+	"Orbital Entry",
+})
+
+local Horns = mergeOptions({
+	"Original", "Cucaracha", "ChampionTrumpets", "Winner", "Injan",
+	"Airhorn", "Quack", "Drop Weapons", "Ahooga",
+	"Sendoff", "Train", "Clown", "Steamer", "Meep Meep", "Cruise Liner",
+	"Rumble Siren", "Countdown", "Fire Brigade", "Realistic", "Bicycle", "City",
+})
+
+local Categories = {
+	{ label = "Body Color", remote = "BodyColor", options = AllColors },
+	{ label = "Texture", remote = "Texture", options = Textures },
+	{ label = "Spoiler", remote = "Spoiler", options = Spoilers },
+	{ label = "Spoiler Color", remote = "SpoilerColor", options = AllColors },
+	{ label = "Rim", remote = "Rim", options = Rims },
+	{ label = "Rim Color", remote = "WheelColor", options = AllColors },
+	{ label = "Tire Style", remote = "TireMesh", options = TireStyles },
+	{ label = "Tire Sticker", remote = "TireSticker", options = TireStickers },
+	{ label = "Drift", remote = "Drift", options = Drifts },
+	{ label = "Horn", remote = "Horn", options = Horns },
+	{ label = "Glow", remote = "Glow", options = AllColors },
+	{ label = "Window Color", remote = "WindowColor", options = AllColors },
+	{ label = "Suspension Height", remote = "SuspensionHeight", options = { "None", "Low", "Normal", "High", "Very High", "Monster" } },
+	{ label = "Interior Main", remote = "InteriorMain", options = AllColors },
+	{ label = "Seat Color", remote = "SeatColor", options = AllColors },
+	{ label = "Headlights Color", remote = "HeadlightsColor", options = AllColors },
+	{ label = "License Plate", remote = "LicensePlate", type = "text", placeholder = "Enter plate (e.g. TR34)", options = { "" } },
+}
+
+local REMOTE_ALIASES = {
+	Texture = {
+		["Galactic Carbon"] = "GalacticCarbon",
+		["Black Ice"] = "BlackIce",
+		["Blue Pixel"] = "BluePixel",
+		["Orange Pixel"] = "OrangePixel",
+	},
+	Spoiler = {
+		["2 Billion"] = "2Billion",
+		["Snow Shovel"] = "SnowShovel",
+		["Bicycle Rack"] = "BicycleRack",
+		["Cash Spitter"] = "CashSpitter",
+		["Endurance Wing"] = "EnduranceWing",
+	},
+	Rim = {
+		["Laser Cannon"] = "LaserCannon",
+		["Iron Rock"] = "IronRock",
+	},
+	TireSticker = {
+		["Blue 50"] = "Blue50",
+		["Red 50"] = "Red50",
+		["Jailbreak Army"] = "JailbreakArmy",
+		["Blue S3"] = "BlueS3",
+		["Nascar 75th"] = "NASCAR75th",
+		["Red S3"] = "RedS3",
+		["3 Billion"] = "3Billion",
+	},
+	TireMesh = {
+		["Treaded Sport"] = "TreadedSport",
+		["Treaded Thick"] = "TreadedThick",
+		["Classic Sport"] = "ClassicSport",
+		["Classic Thick"] = "ClassicThick",
+		["Snow Chain"] = "Snowchain",
+		["Cheese Burger"] = "Cheeseburger",
+	},
+	Horn = {
+		["Champion Trumpets"] = "ChampionTrumpets",
+	},
+}
+
+local selected = {}
+for _, cat in ipairs(Categories) do
+	selected[cat.remote] = cat.options[1]
+end
+
+local equipKey = Enum.KeyCode.T
+local menuKey = Enum.KeyCode.End
+local listeningForEquipKey = false
+local listeningForMenuKey = false
+local autoEquipOnSeat = true
+local CONFIG_FILE = "CarCustomizerConfig.json"
+local CONFIG_ATTR = "CarCustomizerConfigJSON"
+local MEMORY_KEY = "__CarCustomizerConfigCache"
+local DEFAULT_PRESET_NAME = "Default"
+
+local configData = {
+	lastPreset = nil,
+	autoEquipOnSeat = true,
+	equipKey = "T",
+	menuKey = "End",
+	presets = {},
+}
+
+local dropdownUI = {}
+local connections = {}
+local characterConnections = {}
+local equipToken = 0
+local lastSeatPart = nil
+local statusLabel = nil
+
+local function setStatus(msg)
+	if statusLabel and statusLabel.Parent then
+		statusLabel.Text = msg
+	end
+end
+
+local function track(conn)
+	table.insert(connections, conn)
+	return conn
+end
+
+local function clearCharacterConnections()
+	for _, conn in ipairs(characterConnections) do
+		pcall(function() conn:Disconnect() end)
+	end
+	table.clear(characterConnections)
+	lastSeatPart = nil
+end
+
+local function normalizeConfig(decoded)
+	if type(decoded) ~= "table" then return end
+	if type(decoded.lastPreset) == "string" and trim(decoded.lastPreset) ~= "" then
+		configData.lastPreset = trim(decoded.lastPreset)
+	end
+	if type(decoded.autoEquipOnSeat) == "boolean" then
+		configData.autoEquipOnSeat = decoded.autoEquipOnSeat
+	end
+	if type(decoded.equipKey) == "string" and safeKeyCode(decoded.equipKey) then
+		configData.equipKey = decoded.equipKey
+	end
+	if type(decoded.menuKey) == "string" and safeKeyCode(decoded.menuKey) then
+		configData.menuKey = decoded.menuKey
+	end
+	if type(decoded.presets) == "table" then
+		local cleanPresets = {}
+		for k, v in pairs(decoded.presets) do
+			local pname = trim(tostring(k))
+			if pname ~= "" and type(v) == "table" then
+				cleanPresets[pname] = deepCopy(v)
+			end
+		end
+		configData.presets = cleanPresets
+	end
+end
+
+local function readStorage()
+	local raw = nil
+	pcall(function()
+		if type(readfile) == "function" and type(isfile) == "function" and isfile(CONFIG_FILE) then
+			raw = readfile(CONFIG_FILE)
+		end
+	end)
+	if type(raw) == "string" and raw ~= "" then
+		local ok, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+		if ok then normalizeConfig(decoded); return end
+	end
+	local attr = player:GetAttribute(CONFIG_ATTR)
+	if type(attr) == "string" and attr ~= "" then
+		local ok, decoded = pcall(function() return HttpService:JSONDecode(attr) end)
+		if ok then normalizeConfig(decoded); return end
+	end
+	local mem = rawget(_G, MEMORY_KEY)
+	if type(mem) == "table" then normalizeConfig(mem) end
+end
+
+local function writeStorage()
+	configData.autoEquipOnSeat = autoEquipOnSeat
+	configData.equipKey = equipKey.Name
+	configData.menuKey = menuKey.Name
+	if type(configData.presets) ~= "table" then configData.presets = {} end
+	pcall(function() rawset(_G, MEMORY_KEY, deepCopy(configData)) end)
+	local ok, encoded = pcall(function() return HttpService:JSONEncode(configData) end)
+	if not ok or type(encoded) ~= "string" then return false end
+	pcall(function() player:SetAttribute(CONFIG_ATTR, encoded) end)
+	pcall(function()
+		if type(writefile) == "function" then writefile(CONFIG_FILE, encoded) end
+	end)
+	return true
+end
+
+readStorage()
+autoEquipOnSeat = configData.autoEquipOnSeat
+local savedEquipKey = safeKeyCode(configData.equipKey)
+if savedEquipKey then equipKey = savedEquipKey end
+local savedMenuKey = safeKeyCode(configData.menuKey)
+if savedMenuKey then menuKey = savedMenuKey end
+
+local function getEquipRemote()
+	local r = rp:FindFirstChild("GarageEquipItem", true) or game:FindFirstChild("GarageEquipItem", true)
+	if r and r:IsA("RemoteEvent") then return r end
+	for _, inst in ipairs(rp:GetDescendants()) do
+		if inst:IsA("RemoteEvent") and string.find(string.lower(inst.Name), "equip") then
+			return inst
+		end
+	end
+	return nil
+end
+
+local function getGarageUIOpenRemote()
+	local r = game:FindFirstChild("GarageSetUIOpen", true)
+	if r and r:IsA("RemoteEvent") then return r end
+	return nil
+end
+
+local function normalizeValue(remoteName, val)
+	if isSkippableValue(val) then return nil end
+	if type(val) == "string" then
+		local aliases = REMOTE_ALIASES[remoteName]
+		if aliases and aliases[val] then
+			return aliases[val]
+		end
+	end
+	return val
+end
+
+local function restoreSelectedUI()
+	for _, cat in ipairs(Categories) do
+		local ui = dropdownUI[cat.remote]
+		if ui and ui.setValue then
+			ui.setValue(selected[cat.remote])
+		end
+	end
+end
+
+local function fireSingle(remoteName, itemName)
+	if not AUTO_APPLY_ON_SELECT then return end
+	local val = normalizeValue(remoteName, itemName)
+	if val == nil then
+		setStatus("Skipped " .. remoteName .. " (None)")
+		return
+	end
+	local r = getEquipRemote()
+	if not r then
+		setStatus("Remote not found")
+		return
+	end
+	setStatus(string.format("Equipping %s: %s", remoteName, tostring(val)))
+	task.spawn(function()
+		task.wait(STEP_DELAY)
+		local guiop = getGarageUIOpenRemote()
+		if guiop and GARAGE_UI_OPEN_ON_EQUIP then
+			pcall(function() guiop:FireServer(true) end)
+			task.wait(STEP_DELAY)
+		end
+		if remoteName == "BodyColor" then
+			pcall(function() r:FireServer("BodyColor", val) end)
+			task.wait(STEP_DELAY)
+			pcall(function() r:FireServer("SecondBodyColor", val) end)
+		elseif remoteName == "Texture" then
+			pcall(function() r:FireServer("Texture", val) end)
+			task.wait(STEP_DELAY)
+			pcall(function() r:FireServer("SecondTexture", val) end)
+		else
+			pcall(function() r:FireServer(remoteName, val) end)
+		end
+		restoreSelectedUI()
+		setStatus(string.format("Equipped %s -> %s", remoteName, tostring(val)))
+	end)
+end
+
+local function doTheThing(waitBeforeStart)
+	equipToken += 1
+	local myToken = equipToken
+	setStatus("Applying modification...")
+	task.spawn(function()
+		if waitBeforeStart then
+			task.wait(STEP_DELAY)
+			if myToken ~= equipToken then return end
+		end
+
+		local r = getEquipRemote()
+		if not r then
+			setStatus("Remote not found")
+			return
+		end
+
+		local guiop = getGarageUIOpenRemote()
+		if guiop and GARAGE_UI_OPEN_ON_EQUIP then
+			pcall(function() guiop:FireServer(true) end)
+			task.wait(STEP_DELAY)
+		end
+
+		local bcv = normalizeValue("BodyColor", selected.BodyColor)
+		local txv = normalizeValue("Texture", selected.Texture)
+		local splv = normalizeValue("Spoiler", selected.Spoiler)
+		local splcv = normalizeValue("SpoilerColor", selected.SpoilerColor)
+		local tmeshv = normalizeValue("TireMesh", selected.TireMesh)
+		local rmv = normalizeValue("Rim", selected.Rim)
+		local rmcv = normalizeValue("WheelColor", selected.WheelColor)
+		local tsv = normalizeValue("TireSticker", selected.TireSticker)
+		local hnv = normalizeValue("Horn", selected.Horn)
+		local driftv = normalizeValue("Drift", selected.Drift)
+		local glowv = normalizeValue("Glow", selected.Glow)
+		local winv = normalizeValue("WindowColor", selected.WindowColor)
+		local suspv = normalizeValue("SuspensionHeight", selected.SuspensionHeight)
+		local intv = normalizeValue("InteriorMain", selected.InteriorMain)
+		local seatv = normalizeValue("SeatColor", selected.SeatColor)
+		local headv = normalizeValue("HeadlightsColor", selected.HeadlightsColor)
+		local platev = normalizeValue("LicensePlate", selected.LicensePlate)
+
+		local q = {
+			{ "Spoiler",          splv   },
+			{ "BodyColor",        bcv    },
+			{ "SecondBodyColor",  bcv    },
+			{ "Texture",          txv    },
+			{ "SecondTexture",    txv    },
+			{ "SpoilerColor",     splcv  },
+			{ "TireMesh",         tmeshv },
+			{ "Rim",              rmv    },
+			{ "WheelColor",       rmcv   },
+			{ "TireSticker",      tsv    },
+			{ "Horn",             hnv    },
+			{ "Drift",            driftv },
+			{ "Glow",             glowv  },
+			{ "WindowColor",      winv   },
+			{ "SuspensionHeight", suspv  },
+			{ "InteriorMain",     intv   },
+			{ "SeatColor",        seatv  },
+			{ "HeadlightsColor",  headv  },
+			{ "LicensePlate",     platev },
+		}
+
+		local appliedCount = 0
+		for _, d in ipairs(q) do
+			if myToken ~= equipToken then return end
+			if d[2] ~= nil then
+				pcall(function() r:FireServer(d[1], d[2]) end)
+				appliedCount += 1
+				task.wait(STEP_DELAY)
+			end
+		end
+
+		restoreSelectedUI()
+
+		if appliedCount == 0 then
+			setStatus("Nothing to apply (all None).")
+		else
+			setStatus(string.format("Applied %d item(s) (0.20s).", appliedCount))
+		end
+	end)
+end
+
+local function isPlayerSeated(hum)
+	if not hum then return false end
+	return hum.SeatPart ~= nil or hum.Sit == true
+end
+
+local C = {
+	bg = Color3.fromRGB(14, 12, 22),
+	topbar = Color3.fromRGB(22, 19, 34),
+	sidebar = Color3.fromRGB(18, 15, 28),
+	card = Color3.fromRGB(28, 24, 42),
+	input = Color3.fromRGB(43, 37, 64),
+	listBg = Color3.fromRGB(22, 19, 34),
+	border = Color3.fromRGB(58, 49, 88),
+	text = Color3.fromRGB(242, 240, 255),
+	muted = Color3.fromRGB(160, 152, 190),
+	accent = Color3.fromRGB(167, 139, 250),
+}
+
+local function corner(inst, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = inst
+	return c
+end
+
+local function stroke(inst, color, thickness)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness or 1
+	s.Parent = inst
+	return s
+end
+
+local function flashButtonText(btn, tempText, originalText)
+	if not btn or not btn.Parent then return end
+	btn.Text = tempText
+	task.delay(STEP_DELAY * 5, function()
+		if btn and btn.Parent then btn.Text = originalText end
+	end)
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "CarCustomizerUI"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 999999
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = guiParent
+
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.new(0, 660, 0, 540)
+main.Position = UDim2.new(0.5, -330, 0.5, -270)
+main.BackgroundColor3 = C.bg
+main.BorderSizePixel = 0
+main.ClipsDescendants = true
+main.Active = true
+main.Parent = gui
+corner(main, 10)
+
+local mainStroke = stroke(main, Color3.new(1, 1, 1), 2)
+do
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(C.accent, Color3.fromRGB(244, 114, 182))
+	g.Parent = mainStroke
+end
+
+local topbar = Instance.new("Frame")
+topbar.Size = UDim2.new(1, 0, 0, 48)
+topbar.BackgroundColor3 = C.topbar
+topbar.BorderSizePixel = 0
+topbar.ZIndex = 2
+topbar.Parent = main
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(0, 110, 1, 0)
+title.Position = UDim2.new(0, 20, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "Jailbreak"
+title.TextColor3 = C.text
+title.Font = Enum.Font.GothamBold
+title.TextSize = 18
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.ZIndex = 3
+title.Parent = topbar
+
+local subtitle = Instance.new("TextLabel")
+subtitle.Size = UDim2.new(0, 150, 1, 0)
+subtitle.Position = UDim2.new(0, 128, 0, 0)
+subtitle.BackgroundTransparency = 1
+subtitle.Text = "Car Customizer"
+subtitle.TextColor3 = C.muted
+subtitle.Font = Enum.Font.Gotham
+subtitle.TextSize = 14
+subtitle.TextXAlignment = Enum.TextXAlignment.Left
+subtitle.ZIndex = 3
+subtitle.Parent = topbar
+
+statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(0, 245, 1, 0)
+statusLabel.Position = UDim2.new(1, -370, 0, 0)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Ready (0.20s)"
+statusLabel.TextColor3 = C.accent
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 11
+statusLabel.TextXAlignment = Enum.TextXAlignment.Right
+statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+statusLabel.ZIndex = 3
+statusLabel.Parent = topbar
+
+local topDivider = Instance.new("Frame")
+topDivider.Size = UDim2.new(1, 0, 0, 1)
+topDivider.Position = UDim2.new(0, 0, 1, -1)
+topDivider.BackgroundColor3 = C.border
+topDivider.BorderSizePixel = 0
+topDivider.ZIndex = 3
+topDivider.Parent = topbar
+
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, 0, 1, -48)
+body.Position = UDim2.new(0, 0, 0, 48)
+body.BackgroundTransparency = 1
+body.Parent = main
+
+local function topBtn(text, offsetX, callback)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0, 32, 0, 32)
+	b.Position = UDim2.new(1, offsetX, 0.5, -16)
+	b.BackgroundTransparency = 1
+	b.Text = text
+	b.TextColor3 = C.muted
+	b.Font = Enum.Font.Gotham
+	b.TextSize = 16
+	b.ZIndex = 4
+	b.Active = true
+	b.Parent = topbar
+	b.MouseEnter:Connect(function() b.TextColor3 = C.text end)
+	b.MouseLeave:Connect(function() b.TextColor3 = C.muted end)
+	bindClick(b, callback)
+	return b
+end
+
+local minimized, maximized = false, false
+local function applySize()
+	local w = maximized and 800 or 660
+	local h = maximized and 620 or 540
+	body.Visible = not minimized
+	main.Size = UDim2.new(0, w, 0, minimized and 48 or h)
+end
+
+topBtn("—", -112, function() minimized = not minimized; applySize() end)
+topBtn("□", -76, function()
+	if minimized then return end
+	maximized = not maximized
+	applySize()
+	main.Position = UDim2.new(0.5, maximized and -400 or -330, 0.5, maximized and -310 or -270)
+end)
+topBtn("×", -40, function() gui:Destroy() end)
+
+do
+	local dragging, dragStart, startPos
+	topbar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = true; dragStart = input.Position; startPos = main.Position
+		end
+	end)
+	track(UserInputService.InputChanged:Connect(function(input)
+		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+			local d = input.Position - dragStart
+			main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+	end))
+end
+
+local sidebar = Instance.new("Frame")
+sidebar.Size = UDim2.new(0, 175, 1, 0)
+sidebar.BackgroundColor3 = C.sidebar
+sidebar.BorderSizePixel = 0
+sidebar.ZIndex = 2
+sidebar.Parent = body
+
+local sideDivider = Instance.new("Frame")
+sideDivider.Size = UDim2.new(0, 1, 1, 0)
+sideDivider.Position = UDim2.new(1, -1, 0, 0)
+sideDivider.BackgroundColor3 = C.border
+sideDivider.BorderSizePixel = 0
+sideDivider.ZIndex = 3
+sideDivider.Parent = sidebar
+
+local function makeTabButton(text, order)
+	local tab = Instance.new("TextButton")
+	tab.Size = UDim2.new(1, -20, 0, 40)
+	tab.Position = UDim2.new(0, 10, 0, 16 + (order - 1) * 48)
+	tab.BackgroundColor3 = C.card
+	tab.BackgroundTransparency = order == 1 and 0 or 1
+	tab.BorderSizePixel = 0
+	tab.Text = ""
+	tab.AutoButtonColor = false
+	tab.ZIndex = 3
+	tab.Active = true
+	tab.Parent = sidebar
+	corner(tab, 6)
+
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.new(0, 3, 0, 22)
+	bar.Position = UDim2.new(0, -10, 0.5, -11)
+	bar.BackgroundColor3 = C.accent
+	bar.BorderSizePixel = 0
+	bar.Visible = (order == 1)
+	bar.ZIndex = 4
+	bar.Parent = tab
+	corner(bar, 2)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -20, 1, 0)
+	lbl.Position = UDim2.new(0, 14, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = text
+	lbl.TextColor3 = order == 1 and C.text or C.muted
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.ZIndex = 4
+	lbl.Parent = tab
+
+	return { button = tab, bar = bar, label = lbl }
+end
+
+do
+	local signature = Instance.new("TextLabel")
+	signature.Size = UDim2.new(1, -20, 0, 34)
+	signature.Position = UDim2.new(0, 16, 1, -44)
+	signature.BackgroundTransparency = 1
+	signature.Text = "made by Aslan"
+	signature.TextColor3 = Color3.new(1, 1, 1)
+	signature.Font = Enum.Font.Kalam
+	signature.TextSize = 20
+	signature.TextXAlignment = Enum.TextXAlignment.Left
+	signature.ZIndex = 3
+	signature.Parent = sidebar
+
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(C.accent, Color3.fromRGB(244, 114, 182))
+	g.Parent = signature
+end
+
+local carTab = makeTabButton("Car", 1)
+local savesTab = makeTabButton("Saves", 2)
+local settingsTab = makeTabButton("Settings", 3)
+
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, -175, 1, 0)
+content.Position = UDim2.new(0, 175, 0, 0)
+content.BackgroundTransparency = 1
+content.Parent = body
+
+local pageTitle = Instance.new("TextLabel")
+pageTitle.Size = UDim2.new(1, -40, 0, 44)
+pageTitle.Position = UDim2.new(0, 24, 0, 12)
+pageTitle.BackgroundTransparency = 1
+pageTitle.Text = "Car"
+pageTitle.TextColor3 = C.text
+pageTitle.Font = Enum.Font.GothamBold
+pageTitle.TextSize = 26
+pageTitle.TextXAlignment = Enum.TextXAlignment.Left
+pageTitle.ZIndex = 2
+pageTitle.Parent = content
+
+local function makePage(visible)
+	local sf = Instance.new("ScrollingFrame")
+	sf.Size = UDim2.new(1, -20, 1, -68)
+	sf.Position = UDim2.new(0, 10, 0, 58)
+	sf.BackgroundTransparency = 1
+	sf.BorderSizePixel = 0
+	sf.ScrollBarThickness = 4
+	sf.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 96)
+	sf.AutomaticCanvasSize = Enum.AutomaticSize.None
+	sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+	sf.Active = true
+	sf.ZIndex = 2
+	sf.Visible = visible
+	sf.Parent = content
+
+	local ll = Instance.new("UIListLayout")
+	ll.Padding = UDim.new(0, 10)
+	ll.SortOrder = Enum.SortOrder.LayoutOrder
+	ll.Parent = sf
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 12)
+	pad.PaddingRight = UDim.new(0, 12)
+	pad.PaddingBottom = UDim.new(0, 16)
+	pad.Parent = sf
+
+	ll:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		sf.CanvasSize = UDim2.new(0, 0, 0, ll.AbsoluteContentSize.Y + 32)
+	end)
+	return sf
+end
+
+local scroll = makePage(true)
+local savesScroll = makePage(false)
+local settingsScroll = makePage(false)
+
+local function switchTab(tabName)
+	local pages = {
+		Car = { tab = carTab, page = scroll, sub = "Car Customizer" },
+		Saves = { tab = savesTab, page = savesScroll, sub = "Saved Presets" },
+		Settings = { tab = settingsTab, page = settingsScroll, sub = "Settings" },
+	}
+	pageTitle.Text = tabName
+	subtitle.Text = pages[tabName].sub
+	for name, entry in pairs(pages) do
+		local active = (name == tabName)
+		entry.page.Visible = active
+		entry.tab.button.BackgroundTransparency = active and 0 or 1
+		entry.tab.bar.Visible = active
+		entry.tab.label.TextColor3 = active and C.text or C.muted
+	end
+end
+
+bindClick(carTab.button, function() switchTab("Car") end)
+bindClick(savesTab.button, function() switchTab("Saves") end)
+bindClick(settingsTab.button, function() switchTab("Settings") end)
+
+local function makeToggleCard(parentPage, labelText, layoutOrder, initialState, onToggle)
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, 52)
+	card.BackgroundColor3 = C.card
+	card.BorderSizePixel = 0
+	card.LayoutOrder = layoutOrder
+	card.ZIndex = 2
+	card.Parent = parentPage
+	corner(card, 8)
+	stroke(card, C.border, 1)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.65, 0, 1, 0)
+	lbl.Position = UDim2.new(0, 16, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = C.text
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.ZIndex = 3
+	lbl.Parent = card
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, 52, 0, 28)
+	btn.Position = UDim2.new(1, -66, 0.5, -14)
+	btn.BackgroundColor3 = initialState and C.accent or C.input
+	btn.BorderSizePixel = 0
+	btn.Text = ""
+	btn.AutoButtonColor = false
+	btn.ZIndex = 4
+	btn.Active = true
+	btn.Parent = card
+	corner(btn, 14)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.new(0, 22, 0, 22)
+	knob.Position = initialState and UDim2.new(1, -25, 0.5, -11) or UDim2.new(0, 3, 0.5, -11)
+	knob.BackgroundColor3 = Color3.fromRGB(245, 245, 248)
+	knob.BorderSizePixel = 0
+	knob.ZIndex = 5
+	knob.Parent = btn
+	corner(knob, 11)
+
+	local stateText = Instance.new("TextLabel")
+	stateText.Size = UDim2.new(0, 50, 1, 0)
+	stateText.Position = UDim2.new(1, -124, 0, 0)
+	stateText.BackgroundTransparency = 1
+	stateText.Text = initialState and "ON" or "OFF"
+	stateText.TextColor3 = initialState and C.accent or C.muted
+	stateText.Font = Enum.Font.GothamBold
+	stateText.TextSize = 12
+	stateText.TextXAlignment = Enum.TextXAlignment.Right
+	stateText.ZIndex = 3
+	stateText.Parent = card
+
+	local state = initialState
+	local function setVisual(animated)
+		local targetColor = state and C.accent or C.input
+		local targetPos = state and UDim2.new(1, -25, 0.5, -11) or UDim2.new(0, 3, 0.5, -11)
+		stateText.Text = state and "ON" or "OFF"
+		stateText.TextColor3 = state and C.accent or C.muted
+		if animated then
+			TweenService:Create(btn, TweenInfo.new(STEP_DELAY), { BackgroundColor3 = targetColor }):Play()
+			TweenService:Create(knob, TweenInfo.new(STEP_DELAY), { Position = targetPos }):Play()
+		else
+			btn.BackgroundColor3 = targetColor
+			knob.Position = targetPos
+		end
+	end
+
+	bindClick(btn, function()
+		state = not state
+		setVisual(true)
+		onToggle(state)
+	end)
+	return card
+end
+
+local keyCard = Instance.new("Frame")
+keyCard.Size = UDim2.new(1, 0, 0, 52)
+keyCard.BackgroundColor3 = C.card
+keyCard.BorderSizePixel = 0
+keyCard.LayoutOrder = -2
+keyCard.ZIndex = 2
+keyCard.Parent = scroll
+corner(keyCard, 8)
+stroke(keyCard, C.border, 1)
+
+local keyLabel = Instance.new("TextLabel")
+keyLabel.Size = UDim2.new(0.55, 0, 1, 0)
+keyLabel.Position = UDim2.new(0, 16, 0, 0)
+keyLabel.BackgroundTransparency = 1
+keyLabel.Text = "Equip Keybind"
+keyLabel.TextColor3 = C.text
+keyLabel.Font = Enum.Font.GothamMedium
+keyLabel.TextSize = 14
+keyLabel.TextXAlignment = Enum.TextXAlignment.Left
+keyLabel.ZIndex = 3
+keyLabel.Parent = keyCard
+
+local keyBtn = Instance.new("TextButton")
+keyBtn.Size = UDim2.new(0, 136, 0, 34)
+keyBtn.Position = UDim2.new(1, -150, 0.5, -17)
+keyBtn.BackgroundColor3 = C.input
+keyBtn.Text = "[" .. equipKey.Name .. "]"
+keyBtn.TextColor3 = C.text
+keyBtn.Font = Enum.Font.GothamMedium
+keyBtn.TextSize = 13
+keyBtn.ZIndex = 4
+keyBtn.Active = true
+keyBtn.Parent = keyCard
+corner(keyBtn, 6)
+
+bindClick(keyBtn, function()
+	listeningForEquipKey = true
+	listeningForMenuKey = false
+	keyBtn.Text = "[...]"
+end)
+
+makeToggleCard(scroll, "Auto Equip When Entering Car", -1, autoEquipOnSeat, function(newState)
+	autoEquipOnSeat = newState
+	writeStorage()
+	if autoEquipOnSeat then
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if isPlayerSeated(hum) then
+			doTheThing(true)
+		end
+	end
+end)
+
+local openAccordion = nil
+for i, cat in ipairs(Categories) do
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, 52)
+	card.BackgroundColor3 = C.card
+	card.BorderSizePixel = 0
+	card.ClipsDescendants = true
+	card.LayoutOrder = i
+	card.ZIndex = 2
+	card.Parent = scroll
+	corner(card, 8)
+	stroke(card, C.border, 1)
+
+	local header = Instance.new("Frame")
+	header.Size = UDim2.new(1, 0, 0, 52)
+	header.BackgroundTransparency = 1
+	header.ZIndex = 3
+	header.Parent = card
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.46, -16, 1, 0)
+	lbl.Position = UDim2.new(0, 16, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = cat.type == "text" and cat.label or string.format("%s (%d)", cat.label, #cat.options)
+	lbl.TextColor3 = C.text
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.ZIndex = 4
+	lbl.Parent = header
+
+	if cat.type == "text" then
+		local box = Instance.new("TextBox")
+		box.Size = UDim2.new(0.50, -16, 0, 34)
+		box.Position = UDim2.new(0.48, 0, 0.5, -17)
+		box.BackgroundColor3 = C.input
+		box.Text = selected[cat.remote] or ""
+		box.PlaceholderText = cat.placeholder or ""
+		box.TextColor3 = C.text
+		box.PlaceholderColor3 = C.muted
+		box.Font = Enum.Font.Gotham
+		box.TextSize = 13
+		box.ClearTextOnFocus = false
+		box.Active = true
+		box.ZIndex = 4
+		box.Parent = header
+		corner(box, 6)
+		box.FocusLost:Connect(function()
+			selected[cat.remote] = box.Text
+			if not isSkippableValue(box.Text) then
+				fireSingle(cat.remote, box.Text)
+			else
+				setStatus("Plate cleared (None).")
+			end
+		end)
+		dropdownUI[cat.remote] = { setValue = function(v) box.Text = v or "" end }
+	else
+		local pickBtn = Instance.new("TextButton")
+		pickBtn.Size = UDim2.new(0.50, -16, 0, 34)
+		pickBtn.Position = UDim2.new(0.48, 0, 0.5, -17)
+		pickBtn.BackgroundColor3 = C.input
+		pickBtn.Text = (selected[cat.remote] or "None") .. "   v"
+		pickBtn.TextColor3 = C.text
+		pickBtn.Font = Enum.Font.Gotham
+		pickBtn.TextSize = 13
+		pickBtn.ZIndex = 4
+		pickBtn.Active = true
+		pickBtn.Parent = header
+		corner(pickBtn, 6)
+
+		local panel = Instance.new("Frame")
+		panel.Size = UDim2.new(1, -24, 0, 212)
+		panel.Position = UDim2.new(0, 12, 0, 58)
+		panel.BackgroundColor3 = C.listBg
+		panel.BorderSizePixel = 0
+		panel.Visible = false
+		panel.ZIndex = 5
+		panel.Active = true
+		panel.Parent = card
+		corner(panel, 6)
+		stroke(panel, C.border, 1)
+
+		local search = Instance.new("TextBox")
+		search.Size = UDim2.new(1, -16, 0, 32)
+		search.Position = UDim2.new(0, 8, 0, 8)
+		search.BackgroundColor3 = C.card
+		search.PlaceholderText = "Search..."
+		search.PlaceholderColor3 = C.muted
+		search.TextColor3 = C.text
+		search.Font = Enum.Font.Gotham
+		search.TextSize = 13
+		search.ClearTextOnFocus = false
+		search.Active = true
+		search.ZIndex = 6
+		search.Parent = panel
+		corner(search, 5)
+
+		local list = Instance.new("ScrollingFrame")
+		list.Size = UDim2.new(1, -16, 1, -50)
+		list.Position = UDim2.new(0, 8, 0, 46)
+		list.BackgroundTransparency = 1
+		list.BorderSizePixel = 0
+		list.ScrollBarThickness = 4
+		list.CanvasSize = UDim2.new(0, 0, 0, 0)
+		list.ZIndex = 6
+		list.Active = true
+		list.Parent = panel
+
+		local pool = {}
+		local currentValues = {}
+
+		local function ensurePool(count)
+			while #pool < count do
+				local idx = #pool
+				local item = Instance.new("TextButton")
+				item.Size = UDim2.new(1, -6, 0, 28)
+				item.Position = UDim2.new(0, 0, 0, idx * 30)
+				item.BackgroundColor3 = C.input
+				item.BorderSizePixel = 0
+				item.TextColor3 = C.text
+				item.Font = Enum.Font.Gotham
+				item.TextSize = 13
+				item.TextXAlignment = Enum.TextXAlignment.Left
+				item.AutoButtonColor = true
+				item.ZIndex = 7
+				item.Active = true
+				item.Parent = list
+				corner(item, 4)
+
+				local slot = #pool + 1
+				bindClick(item, function()
+					local opt = currentValues[slot]
+					if not opt then return end
+					selected[cat.remote] = opt
+					pickBtn.Text = opt .. "   v"
+					panel.Visible = false
+					card.Size = UDim2.new(1, 0, 0, 52)
+					openAccordion = nil
+					fireSingle(cat.remote, opt)
+				end)
+				table.insert(pool, item)
+			end
+		end
+
+		local function rebuild(q)
+			local ql = string.lower(q or "")
+			local matches = 0
+			for _, opt in ipairs(cat.options) do
+				if ql == "" or string.find(string.lower(opt), ql, 1, true) then
+					matches += 1
+					ensurePool(matches)
+					currentValues[matches] = opt
+					local item = pool[matches]
+					item.Text = "   " .. opt
+					item.BackgroundTransparency = selected[cat.remote] == opt and 0.45 or 0.85
+					item.Visible = true
+				end
+			end
+			for j = matches + 1, #pool do
+				currentValues[j] = nil
+				pool[j].Visible = false
+			end
+			list.CanvasSize = UDim2.new(0, 0, 0, matches * 30)
+			list.CanvasPosition = Vector2.new(0, 0)
+		end
+
+		local function setOpen(state)
+			if state then
+				if openAccordion and openAccordion ~= setOpen then openAccordion(false) end
+				openAccordion = setOpen
+				panel.Visible = true
+				card.Size = UDim2.new(1, 0, 0, 280)
+				pickBtn.Text = (selected[cat.remote] or "None") .. "   ^"
+				if search.Text ~= "" then search.Text = "" else rebuild("") end
+			else
+				panel.Visible = false
+				card.Size = UDim2.new(1, 0, 0, 52)
+				pickBtn.Text = (selected[cat.remote] or "None") .. "   v"
+				if openAccordion == setOpen then openAccordion = nil end
+			end
+		end
+
+		bindClick(pickBtn, function() setOpen(not panel.Visible) end)
+		search:GetPropertyChangedSignal("Text"):Connect(function() rebuild(search.Text) end)
+
+		dropdownUI[cat.remote] = {
+			setValue = function(v)
+				local cur = v or selected[cat.remote] or "None"
+				pickBtn.Text = cur .. (panel.Visible and "   ^" or "   v")
+				if panel.Visible then rebuild(search.Text) end
+			end,
+		}
+	end
+end
+
+local rebuildPresetsList = function() end
+local function applyPreset(presetName, btn)
+	local pname = trim(presetName)
+	local data = configData.presets and configData.presets[pname]
+	if type(data) ~= "table" then return end
+	for _, cat in ipairs(Categories) do
+		local val = data[cat.remote]
+		if val == nil then val = cat.options[1] end
+		val = normalizeValue(cat.remote, val) or cat.options[1]
+		selected[cat.remote] = val
+		if dropdownUI[cat.remote] then dropdownUI[cat.remote].setValue(val) end
+	end
+	configData.lastPreset = pname
+	writeStorage()
+	flashButtonText(btn, "Loaded", "Load")
+	doTheThing(false)
+end
+
+do
+	local saveCard = Instance.new("Frame")
+	saveCard.Size = UDim2.new(1, 0, 0, 54)
+	saveCard.BackgroundColor3 = C.card
+	saveCard.BorderSizePixel = 0
+	saveCard.LayoutOrder = 0
+	saveCard.ZIndex = 2
+	saveCard.Parent = savesScroll
+	corner(saveCard, 8)
+	stroke(saveCard, C.border, 1)
+
+	local nameBox = Instance.new("TextBox")
+	nameBox.Size = UDim2.new(1, -130, 0, 32)
+	nameBox.Position = UDim2.new(0, 12, 0.5, -16)
+	nameBox.BackgroundColor3 = C.input
+	nameBox.Text = configData.lastPreset or DEFAULT_PRESET_NAME
+	nameBox.TextColor3 = C.text
+	nameBox.Font = Enum.Font.Gotham
+	nameBox.TextSize = 13
+	nameBox.ClearTextOnFocus = false
+	nameBox.ZIndex = 3
+	nameBox.Parent = saveCard
+	corner(nameBox, 6)
+
+	local saveBtn = Instance.new("TextButton")
+	saveBtn.Size = UDim2.new(0, 100, 0, 32)
+	saveBtn.Position = UDim2.new(1, -112, 0.5, -16)
+	saveBtn.BackgroundColor3 = C.accent
+	saveBtn.Text = "Save"
+	saveBtn.TextColor3 = Color3.fromRGB(16, 14, 24)
+	saveBtn.Font = Enum.Font.GothamBold
+	saveBtn.TextSize = 13
+	saveBtn.ZIndex = 4
+	saveBtn.Active = true
+	saveBtn.Parent = saveCard
+	corner(saveBtn, 6)
+
+	rebuildPresetsList = function()
+		for _, ch in ipairs(savesScroll:GetChildren()) do
+			if ch:IsA("Frame") and ch ~= saveCard then ch:Destroy() end
+		end
+		local names = {}
+		for pname, pdata in pairs(configData.presets or {}) do
+			if type(pname) == "string" and type(pdata) == "table" then table.insert(names, pname) end
+		end
+		table.sort(names)
+		for idx, pname in ipairs(names) do
+			local row = Instance.new("Frame")
+			row.Size = UDim2.new(1, 0, 0, 48)
+			row.BackgroundColor3 = C.card
+			row.BorderSizePixel = 0
+			row.LayoutOrder = idx
+			row.ZIndex = 2
+			row.Parent = savesScroll
+			corner(row, 8)
+			stroke(row, C.border, 1)
+
+			local lbl = Instance.new("TextLabel")
+			lbl.Size = UDim2.new(1, -278, 1, 0)
+			lbl.Position = UDim2.new(0, 14, 0, 0)
+			lbl.BackgroundTransparency = 1
+			lbl.Text = pname
+			lbl.TextColor3 = C.text
+			lbl.Font = Enum.Font.GothamMedium
+			lbl.TextSize = 13
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.TextTruncate = Enum.TextTruncate.AtEnd
+			lbl.ZIndex = 3
+			lbl.Parent = row
+
+			local loadBtn = Instance.new("TextButton")
+			loadBtn.Size = UDim2.new(0, 74, 0, 30)
+			loadBtn.Position = UDim2.new(1, -254, 0.5, -15)
+			loadBtn.BackgroundColor3 = C.accent
+			loadBtn.Text = "Load"
+			loadBtn.TextColor3 = Color3.fromRGB(16, 14, 24)
+			loadBtn.Font = Enum.Font.GothamBold
+			loadBtn.TextSize = 12
+			loadBtn.ZIndex = 4
+			loadBtn.Active = true
+			loadBtn.Parent = row
+			corner(loadBtn, 6)
+			bindClick(loadBtn, function() nameBox.Text = pname; applyPreset(pname, loadBtn) end)
+
+			local updateBtn = Instance.new("TextButton")
+			updateBtn.Size = UDim2.new(0, 78, 0, 30)
+			updateBtn.Position = UDim2.new(1, -172, 0.5, -15)
+			updateBtn.BackgroundColor3 = C.input
+			updateBtn.Text = "Update"
+			updateBtn.TextColor3 = C.accent
+			updateBtn.Font = Enum.Font.GothamBold
+			updateBtn.TextSize = 12
+			updateBtn.ZIndex = 4
+			updateBtn.Active = true
+			updateBtn.Parent = row
+			corner(updateBtn, 6)
+			bindClick(updateBtn, function()
+				configData.presets[pname] = deepCopy(selected)
+				configData.lastPreset = pname
+				nameBox.Text = pname
+				writeStorage()
+				flashButtonText(updateBtn, "Updated", "Update")
+			end)
+
+			local delBtn = Instance.new("TextButton")
+			delBtn.Size = UDim2.new(0, 74, 0, 30)
+			delBtn.Position = UDim2.new(1, -86, 0.5, -15)
+			delBtn.BackgroundColor3 = C.input
+			delBtn.Text = "Delete"
+			delBtn.TextColor3 = C.text
+			delBtn.Font = Enum.Font.GothamMedium
+			delBtn.TextSize = 12
+			delBtn.ZIndex = 4
+			delBtn.Active = true
+			delBtn.Parent = row
+			corner(delBtn, 6)
+			bindClick(delBtn, function()
+				configData.presets[pname] = nil
+				if configData.lastPreset == pname then configData.lastPreset = nil end
+				writeStorage()
+				rebuildPresetsList()
+			end)
+		end
+	end
+
+	bindClick(saveBtn, function()
+		local pname = trim(nameBox.Text)
+		if pname == "" then pname = DEFAULT_PRESET_NAME end
+		nameBox.Text = pname
+		configData.presets[pname] = deepCopy(selected)
+		configData.lastPreset = pname
+		writeStorage()
+		rebuildPresetsList()
+		flashButtonText(saveBtn, "Saved", "Save")
+	end)
+	rebuildPresetsList()
+end
+
+local menuKeyBtn
+do
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 56)
+	row.BackgroundColor3 = C.card
+	row.BorderSizePixel = 0
+	row.LayoutOrder = 1
+	row.ZIndex = 2
+	row.Parent = settingsScroll
+	corner(row, 8)
+	stroke(row, C.border, 1)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.6, 0, 1, 0)
+	lbl.Position = UDim2.new(0, 16, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = "Toggle Menu Keybind"
+	lbl.TextColor3 = C.text
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.ZIndex = 3
+	lbl.Parent = row
+
+	menuKeyBtn = Instance.new("TextButton")
+	menuKeyBtn.Size = UDim2.new(0, 136, 0, 34)
+	menuKeyBtn.Position = UDim2.new(1, -150, 0.5, -17)
+	menuKeyBtn.BackgroundColor3 = C.input
+	menuKeyBtn.BorderSizePixel = 0
+	menuKeyBtn.Text = "[" .. menuKey.Name .. "]"
+	menuKeyBtn.TextColor3 = C.text
+	menuKeyBtn.Font = Enum.Font.GothamMedium
+	menuKeyBtn.TextSize = 13
+	menuKeyBtn.ZIndex = 4
+	menuKeyBtn.Active = true
+	menuKeyBtn.Parent = row
+	corner(menuKeyBtn, 6)
+
+	bindClick(menuKeyBtn, function()
+		listeningForMenuKey = true
+		listeningForEquipKey = false
+		keyBtn.Text = "[" .. equipKey.Name .. "]"
+		menuKeyBtn.Text = "[...]"
+	end)
+end
+
+track(UserInputService.InputBegan:Connect(function(input, gp)
+	if listeningForEquipKey and input.UserInputType == Enum.UserInputType.Keyboard then
+		equipKey = input.KeyCode; listeningForEquipKey = false
+		keyBtn.Text = "[" .. equipKey.Name .. "]"; writeStorage(); return
+	end
+	if listeningForMenuKey and input.UserInputType == Enum.UserInputType.Keyboard then
+		menuKey = input.KeyCode; listeningForMenuKey = false
+		menuKeyBtn.Text = "[" .. menuKey.Name .. "]"; writeStorage(); return
+	end
+	if gp then return end
+	if input.KeyCode == menuKey then main.Visible = not main.Visible
+	elseif input.KeyCode == equipKey then doTheThing(false) end
+end))
+
+local function hookCharacterSeat(char)
+	clearCharacterConnections()
+	task.spawn(function()
+		local hum = char:WaitForChild("Humanoid", 15)
+		if not hum or char ~= player.Character then return end
+
+		local function onEnterSeat(seat)
+			if not autoEquipOnSeat then return end
+			if seat and seat ~= lastSeatPart then
+				lastSeatPart = seat
+				doTheThing(true)
+			end
+		end
+
+		table.insert(characterConnections, hum.Seated:Connect(function(active, seat)
+			if active then
+				onEnterSeat(seat or hum.SeatPart or true)
+			else
+				lastSeatPart = nil
+			end
+		end))
+
+		table.insert(characterConnections, hum:GetPropertyChangedSignal("SeatPart"):Connect(function()
+			local currentSeat = hum.SeatPart
+			if currentSeat then
+				onEnterSeat(currentSeat)
+			elseif not hum.Sit then
+				lastSeatPart = nil
+			end
+		end))
+
+		if isPlayerSeated(hum) then
+			lastSeatPart = hum.SeatPart or true
+			if autoEquipOnSeat then
+				doTheThing(true)
+			end
+		end
+	end)
+end
+
+if player.Character then hookCharacterSeat(player.Character) end
+track(player.CharacterAdded:Connect(hookCharacterSeat))
+
+gui.Destroying:Connect(function()
+	equipToken += 1
+	clearCharacterConnections()
+	for _, conn in ipairs(connections) do conn:Disconnect() end
+	table.clear(connections)
+end)
